@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<title>Spatial Hand Studio</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none;touch-action:none;background:#000;color:#fff;font:14px -apple-system,sans-serif}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+video{object-fit:cover}.mir{transform:scaleX(-1)}
+#outline{filter:drop-shadow(0 0 3px #8fe9ff) drop-shadow(0 0 7px #4aa8ff)}
+.glass{background:rgba(38,42,58,.45);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7);border:1px solid rgba(255,255,255,.18);box-shadow:0 12px 40px rgba(0,0,0,.45),inset 0 1px rgba(255,255,255,.15);border-radius:22px}
+button{font:600 13px -apple-system,sans-serif;color:#fff;border:0;border-radius:16px;background:rgba(255,255,255,.1);min-height:46px;padding:0 12px;transition:transform .2s,background .3s,box-shadow .3s}
+button:active{transform:scale(.93)}button.on{background:#fff;color:#111;box-shadow:0 0 24px #9be8ff}
+#top{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:8px;right:8px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+#top span,#top button{font-size:12px;padding:8px 11px;min-height:34px;border-radius:17px}
+#bottom{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;gap:8px;padding:8px;white-space:nowrap}
+#hint,#toast{position:absolute;left:50%;transform:translateX(-50%);padding:9px 16px;text-align:center;width:max-content;max-width:92%}
+#hint{bottom:calc(env(safe-area-inset-bottom) + 86px)}
+#toast{top:24%;opacity:0;margin-top:14px;transition:.35s}#toast.on{opacity:1;margin-top:0}
+#welcome{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 30%,#1b2450,#000 65%);z-index:5}
+#welcome div{width:min(86%,360px);padding:28px;text-align:center}
+h1{font-size:28px;font-weight:700;margin-bottom:10px}p{opacity:.75;line-height:1.45;margin-bottom:18px}
+#bottom{gap:6px;padding:6px}#bottom button{padding:0 8px;font-size:12.5px}
+#bottom{flex-wrap:wrap;width:min(96%,390px)}#bottom button{flex:1 0 30%;min-height:42px}#hint{bottom:calc(env(safe-area-inset-bottom) + 126px)}
+@media(orientation:landscape){#bottom{width:max-content;flex-wrap:nowrap}#bottom button{flex:none}#hint{bottom:calc(env(safe-area-inset-bottom) + 80px)}}
+#panel{position:absolute;left:50%;transform:translateX(-50%);top:18%;width:min(90%,320px);padding:10px;display:flex;flex-direction:column;gap:8px;z-index:3}#toast{z-index:4;pointer-events:none}
+@media(orientation:landscape){#panel{top:calc(env(safe-area-inset-top) + 50px);width:min(96%,520px);flex-direction:row;flex-wrap:wrap}#panel button{flex:1 0 45%;min-height:40px}}
+#webAdd{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 174px);padding:0 20px}@media(orientation:landscape){#webAdd{bottom:calc(env(safe-area-inset-bottom) + 130px)}}
+[hidden]{display:none!important}
+</style></head><body>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="gl"></canvas><canvas id="glow"></canvas><canvas id="core"></canvas><canvas id="outline"></canvas><canvas id="web"></canvas>
+<div id="top"><span class="glass" id="cam">Камера выкл.</span><span class="glass" id="hand">Руки нет</span><span class="glass" id="fps">0 FPS</span><span class="glass" id="count">Кубов: 0</span><button class="glass" id="flip">Сменить камеру</button><button class="glass" id="off">Выключить</button></div>
+<div id="hint" class="glass">Поднесите руку к камере</div>
+<div id="toast" class="glass"></div><button id="webAdd" class="glass" hidden>＋ Куб для паутины</button>
+<div id="bottom" class="glass"><button id="add">＋ Добавить куб</button><button id="clear">Очистить</button><button id="draw">Рисовать</button><button id="menu">Функции</button><button id="pane">Стекло</button></div>
+<div id="panel" class="glass" hidden><button data-k="space">Невесомость (космос)</button><button data-k="push">Щелчок вдаль пальцем</button><button data-k="glass">Жесты стекла: режимы и цвета</button><button data-k="web">Веб-шутеры (два «класс»)</button><button id="back">Вернуть кубы</button></div>
+<div id="welcome"><div class="glass"><h1>Spatial Hand Studio</h1><p id="msg">Берите кубы щипком, крутите кистью и рисуйте пальцем в воздухе.</p><button id="start" class="on">Включить камеру</button></div></div>
+<script type="module">
+const $=id=>document.getElementById(id),video=$('video'),CDN='https://cdn.jsdelivr.net/npm/';
+const glow=$('glow').getContext('2d'),core=$('core').getContext('2d'),out=$('outline').getContext('2d'),off=document.createElement('canvas'),o=off.getContext('2d');
+let T,renderer,scene,camera,geo,edgeGeo,plane,shadowMat,lm,stream,raf,W,H,facing='user',drawing=false,cubes=[],hands=[null,null],lastV=-1,lastD=0,gap=0,frames=0,mark=0,toastT,busy=false,gravity=true,floorY=0,prevT=0,AXES,pane=false;
+
+// One Euro filter: сильнее гасит мелкую дрожь, но сохраняет быстрые движения.
+class Euro{
+ f(v,t){
+  if(this.t===undefined){this.x=v;this.d=0;this.t=t;return v}
+  const dt=clamp((t-this.t)/1000,.001,.1),alpha=c=>1/(1+1/(6.283*c*dt));
+  this.t=t;
+  const raw=(v-this.x)/dt;
+  this.d+=alpha(1.25)*(raw-this.d);
+  const cutoff=2.15+.045*Math.abs(this.d);
+  this.x+=alpha(cutoff)*(v-this.x);
+  return this.x;
+ }
+}
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+function toast(s){$('toast').textContent=s;$('toast').classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>$('toast').classList.remove('on'),1300)}
+
+async function openCamera(){
+ stream?.getTracks().forEach(t=>t.stop());
+ stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:960},height:{ideal:540},frameRate:{ideal:30}}});
+ video.srcObject=stream;await video.play();
+ video.classList.toggle('mir',facing==='user');$('cam').textContent=facing==='user'?'Фронтальная':'Основная';
+ const list=await navigator.mediaDevices.enumerateDevices();$('flip').hidden=list.filter(d=>d.kind==='videoinput').length<2;
+}
+async function load(){
+ if(!T){
+  const [three,env,box]=await Promise.all([import('three'),import('three/addons/environments/RoomEnvironment.js'),import('three/addons/geometries/RoundedBoxGeometry.js')]);
+  T=three;renderer=new T.WebGLRenderer({canvas:$('gl'),alpha:true,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+  scene=new T.Scene();camera=new T.PerspectiveCamera(35,1,1,20000);
+  const pm=new T.PMREMGenerator(renderer),room=new env.RoomEnvironment();scene.environment=pm.fromScene(room,.04).texture;pm.dispose();
+  const sun=new T.DirectionalLight(0xbfe8ff,2);sun.position.set(-1,2,3);scene.add(sun);
+  geo=new box.RoundedBoxGeometry(1,1,1,4,.12);const b=new T.BoxGeometry(.94,.94,.94);edgeGeo=new T.EdgesGeometry(b);b.dispose();
+  const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d'),g=x.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'rgba(0,0,0,.55)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(0,0,64,64);
+  plane=new T.PlaneGeometry(1,1);shadowMat=new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false});
+  AXES=[new T.Vector3(1,0,0),new T.Vector3(0,1,0),new T.Vector3(0,0,1)];resize();
+ }
+ if(!lm){
+  const mp=await import(CDN+'@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const files=await mp.FilesetResolver.forVisionTasks(CDN+'@mediapipe/tasks-vision@0.10.14/wasm');
+  const make=delegate=>mp.HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.65,minHandPresenceConfidence:.55,minTrackingConfidence:.55});
+  lm=await make('GPU').catch(()=>make('CPU'));
+ }
+}
+$('start').onclick=async()=>{
+ if(busy)return;busy=true;$('start').textContent='Загрузка…';
+ try{await openCamera();await load();$('welcome').hidden=true;if(!cubes.length&&!drawing)addCube();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop)}
+ catch(e){stop();$('msg').textContent=e.name==='NotAllowedError'?'Нет доступа к камере. Разрешите его в настройках Safari и повторите.':!isSecureContext?'Откройте страницу по HTTPS.':'Не удалось запустить: '+e.message}
+ busy=false;$('start').textContent='Включить камеру';
+};
+function stop(){cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;hands.forEach(release);hands=[null,null];out.clearRect(0,0,W,H);$('cam').textContent='Камера выкл.';$('welcome').hidden=false}
+$('off').onclick=stop;
+$('flip').onclick=async()=>{if(busy)return;busy=true;hands.forEach(release);hands=[null,null];facing=facing==='user'?'environment':'user';try{await openCamera()}catch(e){facing='user';await openCamera().catch(stop);toast('Камера недоступна')}busy=false};
+
+function addCube(){
+ if(!T)return;if(drawing||pane)return toast('Сначала выключите этот режим');if(cubes.length>=8)return toast('Максимум 8 кубов');
+ const color=[0x66d9ff,0xb48cff,0xff8fc8,0x7dffc0][cubes.length%4];
+ const mesh=new T.Mesh(geo,new T.MeshPhysicalMaterial({color,metalness:.2,roughness:.06,clearcoat:1,iridescence:.8,transparent:true,opacity:.6,emissive:color,emissiveIntensity:.08}));
+ mesh.add(new T.LineSegments(edgeGeo,new T.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.6})));
+ mesh.rotation.set(.45,.65,0);const shadow=new T.Mesh(plane,shadowMat);scene.add(shadow,mesh);
+ const n=cubes.length,x=n?(Math.random()-.5)*W*.6:0,y=n?(Math.random()-.5)*H*.4:0;
+ cubes.push({mesh,shadow,x,y,z:0,vx:0,vy:0,vz:0,wx:.3,wy:.5,wz:.1,size:Math.min(W,H)*.24,k:0,holder:null});count();
+}
+function count(){$('count').textContent='Кубов: '+cubes.length}
+function clearCubes(){hands.forEach(release);cubes.forEach(c=>{scene.remove(c.mesh,c.shadow);c.mesh.material.dispose();c.mesh.children[0].material.dispose()});cubes=[];shards.forEach(dropShards);shards=[];count()}
+function clearPaint(){glow.clearRect(0,0,W,H);core.clearRect(0,0,W,H);hands.forEach(h=>h&&(h.last=null))}
+function setPane(v){if(v&&drawing)setDraw(false);pane=v;hands.forEach(h=>{release(h);if(h)h.little=undefined});core.clearRect(0,0,W,H);cubes.forEach(c=>c.mesh.visible=c.shadow.visible=!v);$('pane').classList.toggle('on',v);toast(v?'Стекло: покажите обе руки':'Режим кубов')}
+function setDraw(v){if(v&&pane)setPane(false);drawing=v;hands.forEach(release);clearPaint();cubes.forEach(c=>c.mesh.visible=c.shadow.visible=!v);$('draw').classList.toggle('on',v);toast(v?'Режим рисования':'Режим кубов')}
+$('add').onclick=addCube;
+$('webAdd').onclick=()=>{if(drawing)setDraw(false);if(pane)setPane(false);addCube()};
+const feat={space:false,push:false,glass:false,web:false};
+$('menu').onclick=()=>{$('panel').hidden=!$('panel').hidden;$('menu').classList.toggle('on',!$('panel').hidden)};
+document.querySelectorAll('[data-k]').forEach(el=>el.onclick=()=>{
+ const k=el.dataset.k,v=feat[k]=!feat[k];el.classList.toggle('on',v);
+ if(k==='space'){gravity=!v;if(v)cubes.forEach(c=>{if(!c.holder){c.vy+=150;c.wx=.3;c.wy=.5}})}
+ if(k==='glass'&&!v)mode=0;
+ if(k==='web'&&!v){shooters=false;webs=[];$('webAdd').hidden=true}
+ toast(el.textContent+(v?': включено':': выключено'));
+});
+$('back').onclick=()=>cubes.forEach(c=>{c.away=false;c.x=c.y=c.z=c.vx=c.vy=c.vz=0});
+$('clear').onclick=()=>{if(drawing)setDraw(false);if(pane)setPane(false);clearCubes();toast('Сцена очищена')};
+$('draw').onclick=()=>setDraw(!drawing);
+$('pane').onclick=()=>setPane(!pane);
+
+function handQuat(h){
+ const v=(a,b)=>new T.Vector3(h.p[b].x-h.p[a].x,h.p[a].y-h.p[b].y,h.p[a].z-h.p[b].z);
+ const y=v(0,9).normalize(),x=v(17,5);x.addScaledVector(y,-x.dot(y)).normalize();
+ return new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,new T.Vector3().crossVectors(x,y)));
+}
+function release(h){
+ if(!h)return;const c=h.cube;
+ if(c){const a=h.trail[0],b=h.trail[h.trail.length-1],dt=a?(b.t-a.t)/1000:0;
+  if(dt>.02){c.vx=clamp((b.x-a.x)/dt*1.2,-3000,3000);c.vy=clamp((a.y-b.y)/dt*1.2,-3000,3000)}
+  c.wx=-c.vy/c.size;c.wy=c.vx/c.size;c.holder=null;h.cube=null}
+ h.sc=null;
+}
+const depth=c=>1-c.z/camera.position.z; // 1 — у экрана, больше — дальше
+function push(h){
+ if(!feat.push)return;
+ const p=h.p,far=a=>dist(p[0],p[a]),ext=far(8)>far(6)*1.15,point=ext&&far(12)<far(10)*1.15&&far(16)<far(14)*1.15&&!h.pinch;
+ const x=p[8].x-W/2,y=H/2-p[8].y,speed=Math.hypot(h.v[8].x-h.v[0].x,h.v[8].y-h.v[0].y),S=dist(p[0],p[9]);
+ const a=h.aim;
+ if(a&&(h.seen-a.t>350||a.c.holder))h.aim=null;
+ else if(a&&!h.pinch&&(!ext||speed>S*5)){ // щелчок
+  const c=a.c;c.away=true;c.vz=-900;c.vx+=a.dx*4+clamp(h.v[8].x*.15,-250,250);c.vy+=a.dy*4+100;
+  c.wx=1.5+Math.random();c.wy=(Math.random()-.5)*4;c.wz=(Math.random()-.5)*2;h.aim=null;h.cool=h.seen+600;toast('Щелчок!');return;
+ }
+ if(!point||speed>S*5||h.seen<h.cool)return;
+ for(const c of cubes){const f=depth(c),dx=c.x/f-x,dy=c.y/f-y;
+  if(!c.holder&&Math.hypot(dx,dy)<Math.max(c.size*.75/f,40))h.aim={c,t:h.seen,dx,dy};}
+}
+function grab(h){
+ const x=h.pt.x-W/2,y=H/2-h.pt.y;let best,bd=1e9;
+ for(const c of cubes){const f=depth(c),d=Math.hypot(c.x/f-x,c.y/f-y);if(!c.holder&&d<Math.max(c.size*.95/f,50)&&d<bd){best=c;bd=d}}
+ if(best){h.cube=best;best.holder=h;h.off=[best.x/depth(best)-x,best.y/depth(best)-y];best.vz=0;best.away=false;h.rel=handQuat(h).invert().multiply(best.mesh.quaternion);toast('Куб захвачен')}
+ else{const other=hands.find(a=>a&&a!==h&&a.cube);if(other){h.sc={c:other.cube,d:Math.max(dist(h.pt,other.pt),40),s:other.cube.size};toast('Разводите руки, чтобы менять размер')}}
+}
+function detect(t){
+ lastD=t;lastV=video.currentTime;
+ const r=lm.detectForVideo(video,t),vw=video.videoWidth,vh=video.videoHeight,s=Math.max(W/vw,H/vh),used=new Set();
+ r.landmarks.forEach((l,i)=>{
+  const raw=l.map(p=>({x:(W-vw*s)/2+(facing==='user'?1-p.x:p.x)*vw*s,y:(H-vh*s)/2+p.y*vh*s,z:p.z*vw*s}));
+  // Сопоставляем обнаружение с прогнозируемой позицией каждой руки.
+  // Это уменьшает перескакивание левой/правой руки при пересечении.
+  const label=(r.handedness||r.handednesses)[i][0].categoryName;
+  let k=-1,best=Math.max(W,H)*.42;
+  hands.forEach((h,j)=>{
+   if(!h||used.has(j)||!h.p)return;
+   const age=clamp((t-h.seen)/1000,0,.12);
+   const px=h.p[0].x+(h.v?.[0]?.x||0)*age*.55;
+   const py=h.p[0].y+(h.v?.[0]?.y||0)*age*.55;
+   const d=Math.hypot(px-raw[0].x,py-raw[0].y);
+   const labelPenalty=h.label&&h.label!==label?Math.max(W,H)*.13:0;
+   const score=d+labelPenalty;
+   if(score<best){best=score;k=j}
+  });
+  if(k<0){
+   k=hands.findIndex((h,j)=>!h&&!used.has(j));
+   if(k<0){
+    // Не вытесняем активную руку из-за одиночного ошибочного детекта.
+    const stale=hands.map((h,j)=>({h,j})).filter(x=>x.h&&!used.has(x.j)&&t-x.h.seen>260).sort((a,b)=>a.h.seen-b.h.seen)[0];
+    if(!stale)return;
+    k=stale.j;release(hands[k]);
+   }
+   hands[k]={f:Array.from({length:63},()=>new Euro),a:0,n:0,miss:0,pinch:false,trail:[]};
+  }
+  used.add(k);const h=hands[k],f=h.f;h.label=label;
+  const prev=h.p,old=h.v,dt=Math.max((t-h.seen)/1000,.016);
+  h.p=raw.map((q,n)=>({x:f[n*3].f(q.x,t),y:f[n*3+1].f(q.y,t),z:f[n*3+2].f(q.z,t)}));
+  h.v=h.p.map((q,n)=>prev?{x:old[n].x*.4+(q.x-prev[n].x)/dt*.6,y:old[n].y*.4+(q.y-prev[n].y)/dt*.6}:{x:0,y:0});
+  h.seen=t;h.name=(r.handedness||r.handednesses)[i][0].categoryName==='Left'?'Правая':'Левая';
+  gesture(h);
+ });
+}
+function gesture(h){
+ const p=h.p,S=dist(p[0],p[9]),ratio=dist(p[4],p[8])/S,was=h.pinch;
+ h.trail.push({x:p[9].x,y:p[9].y,t:h.seen});while(h.trail.length>2&&h.seen-h.trail[0].t>120)h.trail.shift();
+ h.pinch=was?ratio<.48:ratio<.3;h.pt={x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2};
+ poses(h);
+ if(pane){switches(h);$('hint').textContent=hands[0]&&hands[1]?feat.glass?'Растягивайте стекло пальцами':'Жесты включаются в «Функциях»':'Покажите обе руки';return}
+ if(!drawing){push(h);if(h.pinch&&!was)grab(h);if(!h.pinch&&was)release(h);$('hint').textContent=h.cube?'Двигайте, крутите и бросайте куб':h.sc?'Масштабирование двумя руками':h.pinch?'Щипок: поднесите к кубу':feat.push?'Щипок — взять. Наведите палец и щёлкните':'Соедините большой и указательный на кубе';return}
+ const ext=(a,b)=>dist(p[0],p[a])>dist(p[0],p[b])*1.15,pose=ext(8,6)&&!ext(12,10)&&!ext(16,14)&&!ext(20,18);
+ $('hint').textContent=pose?'Рисую':'Вытяните только указательный палец';
+ if(!pose){if(++h.miss>2){h.n=0;h.last=null}return}
+ h.miss=0;if(++h.n<2)return;
+ const q={x:p[8].x,y:p[8].y};
+ if(!h.last){h.last=h.mid=q;return}
+ const m={x:(h.last.x+q.x)/2,y:(h.last.y+q.y)/2};
+ for(const c of [glow,core]){c.beginPath();c.moveTo(h.mid.x,h.mid.y);c.quadraticCurveTo(h.last.x,h.last.y,m.x,m.y);c.stroke()}
+ h.last=q;h.mid=m;
+}
+// ---------- позы рук ----------
+const wc=$('web').getContext('2d');
+let shooters=false,shooterK=0,thumbsT=0,thumbsDone=false,webs=[],shards=[];
+function poses(h){
+ const p=h.p,S=dist(p[0],p[9]),now=h.seen;
+ const up=[8,12,16,20].map(i=>dist(p[0],p[i])>dist(p[0],p[i-2])*1.15);
+ const thumb=dist(p[4],p[17])>dist(p[3],p[17])*1.08&&dist(p[4],p[5])>S*.55;
+ const none=!up.some(Boolean);
+ // взрыв: кулак, потом резко раскрытая ладонь
+ if(none){if(h.fist===undefined||now-h.fistEnd>200)h.fist=now;h.fistEnd=now}
+ else if(up.every(Boolean)&&thumb&&h.fist!==undefined){
+  if(now-h.fistEnd<700&&h.fistEnd-h.fist>150&&!drawing&&!pane&&!h.thumbs)explode(h);
+  h.fist=undefined;
+ }
+ if(!feat.web){h.thumbs=h.spider=false;return}
+ h.thumbs=none&&thumb&&p[4].y<p[2].y-S*.35&&p[4].y<p[5].y-S*.25;
+ const both=hands.filter(a=>a&&a.thumbs&&now-a.seen<220).length===2;
+ if(!both){thumbsT=0;thumbsDone=false}
+ else if(!thumbsT)thumbsT=now;
+ else if(!thumbsDone&&now-thumbsT>500){thumbsDone=true;shooters=!shooters;if(!shooters)webs=[];toast(shooters?'Веб-шутеры надеты':'Веб-шутеры сняты')}
+ const spider=thumb&&up[0]&&!up[1]&&!up[2]&&up[3];
+ h.sp=spider?(h.sp||0)+1:0;
+ if(shooters&&h.sp===2&&now>(h.webCool||0)){h.webCool=now+500;shoot(h,now)}
+}
+// ---------- паутина ----------
+const wrist=p=>({x:p[0].x+(p[9].x-p[0].x)*.12,y:p[0].y+(p[9].y-p[0].y)*.12});
+function shoot(h,now){
+ const p=h.p,dx=p[9].x-p[0].x,dy=p[9].y-p[0].y,len=Math.hypot(dx,dy),ux=dx/len,uy=dy/len;
+ if(len<dist(p[0],p[9])*.8||len<dist(p[5],p[17])*.8)return toast('Прямо в экран не стреляет');
+ const a=wrist(p),c=target(a,ux,uy);
+ if(c){ // паутина цепляет куб
+  hands.forEach(o=>{if(o){if(o.cube===c)o.cube=null;if(o.sc?.c===c)o.sc=null;if(o.aim?.c===c)o.aim=null}});
+  c.holder=c.pulled=true;c.away=false;
+  webs.push({h,a,c,t:now,fly:160});return;
+ }
+ if(uy>.25)return toast('Вниз не стреляет');
+ const tx=ux>0?(W-a.x)/ux:ux<0?-a.x/ux:1e9,ty=uy<0?-a.y/uy:1e9,d=Math.min(tx,ty);
+ const n=tx<ty?{x:ux>0?-1:1,y:0}:{x:0,y:1}; // нормаль от стенки внутрь
+ webs.push({h,a,b:{x:a.x+ux*d,y:a.y+uy*d},n,t:now,fly:clamp(d/3,90,260),
+  r:Math.min(W,H)*(.2+Math.random()*.06),j:Array.from({length:11},()=>.65+Math.random()*.55)});
+ if(webs.length>6)webs.shift();
+}
+function strokeWeb(w){ // белая нить с тёмной подложкой и бликом
+ wc.strokeStyle='rgba(30,40,70,.45)';wc.lineWidth=w+2;wc.stroke();
+ wc.strokeStyle='rgba(240,247,255,.95)';wc.lineWidth=w;wc.stroke();
+}
+function splat(w,g){ // паутина, прилипшая к боку экрана
+ const {b,n,r,j}=w,tx=-n.y,ty=n.x,N=j.length;
+ const pt=(i,k)=>{const an=-1.5+3*i/(N-1),u=Math.sin(an)*r*j[i]*k*g*1.25,v=Math.cos(an)*r*j[(i+4)%N]*k*g*.8;return {x:b.x+tx*u+n.x*v,y:b.y+ty*u+n.y*v}};
+ wc.beginPath();
+ for(let i=0;i<N;i++){const q=pt(i,1);wc.moveTo(b.x,b.y);wc.lineTo(q.x,q.y)}
+ for(const k of [.22,.42,.64,.86])for(let i=0;i<N-1;i++){
+  const a=pt(i,k),c=pt(i+1,k),m={x:((a.x+c.x)/2)*.8+((pt(i,0).x))*.2,y:((a.y+c.y)/2)*.8+b.y*.2};
+  wc.moveTo(a.x,a.y);wc.quadraticCurveTo(m.x,m.y,c.x,c.y)}
+ strokeWeb(1.6);
+ const glob=wc.createRadialGradient(b.x,b.y,0,b.x,b.y,r*.3*g+1);
+ glob.addColorStop(0,'#fff');glob.addColorStop(1,'rgba(225,238,255,0)');
+ wc.fillStyle=glob;wc.beginPath();wc.arc(b.x,b.y,r*.3*g+1,0,7);wc.fill();
+}
+function strand(a,b,sag,t){
+ const dx=b.x-a.x,dy=b.y-a.y,l=Math.hypot(dx,dy)||1,nx=-dy/l,ny=dx/l;
+ for(const side of [-1,1,0]){
+  wc.beginPath();
+  for(let i=0;i<=24;i++){const f=i/24,o=Math.sin(f*Math.PI*7+side*2)*side*4*Math.sin(f*Math.PI);
+   const x=a.x+dx*f+nx*o,y=a.y+dy*f+ny*o+Math.sin(f*Math.PI)*sag;i?wc.lineTo(x,y):wc.moveTo(x,y)}
+  strokeWeb(side?1:2.6);
+ }
+}
+function shooter(h,t){
+ const p=h.q,S=dist(p[0],p[9]),a=wrist(p),an=Math.atan2(p[9].y-p[0].y,p[9].x-p[0].x),s=S*shooterK;
+ wc.save();wc.globalAlpha=h.a;wc.translate(a.x,a.y);wc.rotate(an);
+ const box=(x,y,w,h2,c,r)=>{wc.beginPath();wc.roundRect(x*s,y*s,w*s,h2*s,r*s);wc.fillStyle=c;wc.fill()};
+ const metal=wc.createLinearGradient(0,-.4*s,0,.4*s);
+ [[0,'#3a414d'],[.35,'#e8eef7'],[.55,'#8b96a8'],[1,'#262b35']].forEach(c=>metal.addColorStop(...c));
+ box(-.17,-.39,.3,.78,metal,.1);box(-.09,-.39,.05,.78,'#d61f35',0);
+ box(-.06,-.15,.34,.3,'#1b1f28',.08);box(-.02,-.11,.24,.22,metal,.05);box(.26,-.06,.12,.12,'#c9d2df',.03);
+ for(const y of [-.29,.21])box(-.02,y,.12,.08,'#d61f35',.02);
+ wc.beginPath();wc.moveTo(.36*s,0);wc.quadraticCurveTo(.55*s,.1*s,.82*s,0);wc.strokeStyle='#cfd8e6';wc.lineWidth=2;wc.stroke();
+ box(.79,-.09,.08,.18,'#d61f35',.03);
+ wc.fillStyle='#8fe9ff';wc.shadowColor='#8fe9ff';wc.shadowBlur=8+5*Math.sin(t/200);wc.beginPath();wc.arc(.1*s,0,.045*s,0,7);wc.fill();
+ wc.restore();
+}
+function drawWebs(t){
+ wc.clearRect(0,0,W,H);
+ $('webAdd').hidden=!shooters;
+ webs=webs.filter(w=>w.c?cubes.includes(w.c):t-w.t<3000);
+ cubes.forEach(c=>{if(c.pulled&&!webs.some(w=>w.c===c)){c.pulled=false;c.holder=null}});
+ wc.lineCap='round';
+ for(const w of webs){
+  if(w.c){pull(w,t);continue}
+  const age=t-w.t,f=Math.min(age/w.fly,1);
+  if(hands.includes(w.h)&&w.h.q&&t-w.h.seen<220&&age<700)w.a=wrist(w.h.q);
+  const tip={x:w.a.x+(w.b.x-w.a.x)*f,y:w.a.y+(w.b.y-w.a.y)*f};
+  wc.save();wc.globalAlpha=Math.min(1,(3000-age)/500);
+  strand(w.a,tip,f<1?0:Math.min((age-w.fly)/60,12)*(1+Math.sin(age/55)*Math.exp(-age/400)),t);
+  if(f<1){wc.fillStyle='#fff';wc.beginPath();wc.arc(tip.x,tip.y,7,0,7);wc.fill()}
+  else splat(w,1-Math.pow(1-Math.min((age-w.fly)/220,1),3));
+  wc.restore();
+ }
+ drawCracks(t);
+ shooterK+=((shooters?1:0)-shooterK)*.15;
+ if(shooterK>.02)hands.forEach(h=>h&&h.q&&shooter(h,t));
+}
+// ---------- паутина тянет куб ----------
+let cracks=[];
+const onScreen=c=>({x:W/2+c.x/depth(c),y:H/2-c.y/depth(c)});
+function target(a,ux,uy){ // первый куб на линии выстрела
+ let best,bd=1e9;
+ for(const c of cubes){
+  if(c.pulled)continue;
+  const q=onScreen(c),dx=q.x-a.x,dy=q.y-a.y,along=dx*ux+dy*uy;
+  if(along>0&&along<bd&&Math.abs(dx*uy-dy*ux)<c.size/depth(c)*.9){best=c;bd=along}
+ }
+ return best;
+}
+function pull(w,t){
+ const c=w.c,age=t-w.t;
+ if(hands.includes(w.h)&&w.h.q&&t-w.h.seen<220)w.a=wrist(w.h.q);
+ if(age>w.fly){
+  if(!w.from)w.from={x:c.x,y:c.y,z:c.z};
+  const k=Math.min((age-w.fly)/650,1),e=k*k*k,end=camera.position.z*.6;
+  c.x=w.from.x*(1-e);c.y=w.from.y*(1-e);c.z=w.from.z+(end-w.from.z)*e;
+  c.mesh.position.set(c.x,c.y,c.z);c.mesh.scale.setScalar(c.size);
+  c.mesh.rotateOnWorldAxis(AXES[0],.05+e*.2);c.mesh.rotateOnWorldAxis(AXES[1],.08);c.shadow.visible=false;
+  if(k===1){crack(onScreen(c),t);boom(c);return}
+ }
+ const q=onScreen(c),f=Math.min(age/w.fly,1);
+ strand(w.a,{x:w.a.x+(q.x-w.a.x)*f,y:w.a.y+(q.y-w.a.y)*f},0,t);
+}
+function crack(o,t){ // трещины на «стекле» экрана
+ const R=Math.max(W,H)*.6,n=14,rays=Array.from({length:n},(_,i)=>{
+  const an=i/n*6.283+Math.random()*.3,len=R*(.45+Math.random()*.55);
+  return [0,.12,.28,.5,.75,1].map(k=>{const a=an+(k?(Math.random()-.5)*.18:0);return {x:o.x+Math.cos(a)*len*k,y:o.y+Math.sin(a)*len*k}});
+ });
+ cracks.push({o,rays,t});
+}
+function drawCracks(t){
+ cracks=cracks.filter(k=>t-k.t<2200);
+ for(const {o,rays,t:t0} of cracks){
+  const age=t-t0,n=rays.length;
+  wc.save();wc.globalAlpha=Math.min(1,(2200-age)/700);
+  if(age<180){wc.fillStyle=`rgba(255,255,255,${.6*(1-age/180)})`;wc.fillRect(0,0,W,H)}
+  wc.beginPath();
+  rays.forEach((r,i)=>{
+   r.forEach((q,j)=>j?wc.lineTo(q.x,q.y):wc.moveTo(q.x,q.y));
+   const nx=rays[(i+1)%n];for(const j of [1,2,3]){wc.moveTo(r[j].x,r[j].y);wc.lineTo(nx[j].x,nx[j].y)}
+  });
+  wc.strokeStyle='rgba(0,0,0,.5)';wc.lineWidth=3.5;wc.stroke();
+  wc.strokeStyle='rgba(225,245,255,.95)';wc.lineWidth=1.2;wc.stroke();
+  wc.restore();
+ }
+}
+// ---------- взрыв куба ----------
+function explode(h){
+ const x=h.p[9].x-W/2,y=H/2-h.p[9].y,d=c=>Math.hypot(c.x/depth(c)-x,c.y/depth(c)-y);
+ const c=cubes.filter(c=>!c.pulled).sort((a,b)=>d(a)-d(b))[0];if(c)boom(c);
+}
+function boom(c){
+ hands.forEach(a=>{if(a){if(a.cube===c){a.cube=null;c.holder=null}if(a.sc?.c===c)a.sc=null;if(a.aim?.c===c)a.aim=null}});
+ const n=5,size=c.size/n,color=c.mesh.material.color;
+ const mesh=new T.InstancedMesh(geo,new T.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.5,transparent:true}),n*n*n);
+ mesh.frustumCulled=false;const bits=[];
+ for(let i=0;i<n*n*n;i++){
+  const o=new T.Vector3(i%n-2,(i/n|0)%n-2,(i/n/n|0)-2).multiplyScalar(size).applyQuaternion(c.mesh.quaternion);
+  const v=o.clone().normalize().multiplyScalar(250+Math.random()*650);v.y+=200;
+  bits.push({p:o.add(c.mesh.position),v,r:new T.Euler(),w:(Math.random()-.5)*14,s:size*(.45+Math.random()*.45)});
+ }
+ scene.add(mesh);shards.push({mesh,bits,age:0});
+ scene.remove(c.mesh,c.shadow);c.mesh.material.dispose();c.mesh.children[0].material.dispose();
+ cubes.splice(cubes.indexOf(c),1);count();toast('Бум!');
+}
+function dropShards(e){scene.remove(e.mesh);e.mesh.material.dispose();e.mesh.dispose()}
+function shardsStep(dt){
+ if(!shards.length)return;
+ const o=new T.Object3D();
+ shards=shards.filter(e=>{
+  e.age+=dt;if(e.age>1.6){dropShards(e);return false}
+  e.mesh.material.opacity=Math.min(1,(1.6-e.age)/.8);
+  e.bits.forEach((b,i)=>{b.v.y-=700*dt;b.v.multiplyScalar(Math.exp(-1.2*dt));b.p.addScaledVector(b.v,dt);
+   b.r.x+=b.w*dt;b.r.y+=b.w*.7*dt;o.position.copy(b.p);o.rotation.copy(b.r);o.scale.setScalar(b.s*(1-e.age/2.4));o.updateMatrix();e.mesh.setMatrixAt(i,o.matrix)});
+  e.mesh.instanceMatrix.needsUpdate=true;return true;
+ });
+}
+// ---------- портал ----------
+function portalShape(c){
+ const x=c.reduce((s,p)=>s+p.x,0)/4,y=c.reduce((s,p)=>s+p.y,0)/4;
+ const rx=(dist(c[0],c[1])+dist(c[3],c[2]))/4,ry=(dist(c[0],c[3])+dist(c[1],c[2]))/4;
+ return {x,y,rx:Math.max(rx,30),ry:Math.max(ry,30),an:Math.atan2(c[1].y-c[0].y,c[1].x-c[0].x)};
+}
+function portalInside(c){
+ const q=portalShape(c),t=performance.now()/1000;
+ core.translate(q.x,q.y);core.rotate(q.an);core.scale(q.rx,q.ry);
+ const g=core.createRadialGradient(0,0,0,0,0,1);
+ [[0,'#fff3d0'],[.12,'#7a4dff'],[.45,'#14124a'],[.9,'#05030f'],[1,'#3a1400']].forEach(s=>g.addColorStop(...s));
+ core.fillStyle=g;core.beginPath();core.arc(0,0,1,0,7);core.fill();
+ for(let i=0;i<150;i++){const r=1-((i*.618+t*.22)%1),a=i*2.4+t*1.3+(1-r)*4;
+  core.fillStyle=i%5?'#bcd6ff':'#ffd08a';core.fillRect(Math.cos(a)*r,Math.sin(a)*r,.018*r+.004,.018*r+.004)}
+}
+function portalRing(c){
+ const q=portalShape(c),t=performance.now()/1000;
+ core.translate(q.x,q.y);core.rotate(q.an);core.globalCompositeOperation='lighter';core.lineCap='round';
+ for(let i=0;i<170;i++){
+  const a=i*2.399+t*(3+i%3),life=(t*(1.2+i%5*.2)+i*.137)%1,out=1+life*life*.3*(i%4?.5:1);
+  const at=(a,m)=>[Math.cos(a)*q.rx*m,Math.sin(a)*q.ry*m];
+  core.strokeStyle=`rgba(255,${120+i%7*18},${i%9?20:180},${1-life})`;core.lineWidth=1+i%3;
+  core.beginPath();core.moveTo(...at(a,out));core.lineTo(...at(a-.22,1+(out-1)*.4));core.stroke();
+ }
+}
+const WIDTHS=[[.34,.26,.21],[.23,.2,.175],[.23,.2,.175],[.22,.19,.17],[.2,.175,.155]];
+const BONES=[0,1,2,3,4,0,5,6,7,8,5,9,10,11,12,9,13,14,15,16,13,17,18,19,20,17,0];
+function outline(t){
+ out.clearRect(0,0,W,H);
+ hands.forEach((h,j)=>{
+  if(!h)return;const live=t-h.seen<400;h.a+=((live?1:0)-h.a)*.18;
+  if(!live){release(h);h.last=null;h.pinch=false;if(h.a<.03){hands[j]=null;return}}
+  const lead=Math.min((t-h.seen)/1000,.033),p=h.p.map((q,n)=>({x:q.x+h.v[n].x*lead,y:q.y+h.v[n].y*lead,z:q.z}));
+  h.q=p;out.save();out.globalAlpha=h.a;out.lineCap=out.lineJoin='round';
+  out.shadowColor='#69eaff';out.shadowBlur=15;out.strokeStyle='rgba(117,235,255,.95)';out.lineWidth=2.2;
+  out.beginPath();BONES.forEach((id,i)=>i?out.lineTo(p[id].x,p[id].y):out.moveTo(p[id].x,p[id].y));out.stroke();
+  out.shadowBlur=8;out.fillStyle='#e5fbff';
+  [4,8,12,16,20].forEach(id=>{out.beginPath();out.arc(p[id].x,p[id].y,id===8?4:2.5,0,Math.PI*2);out.fill()});
+  out.restore();
+ });
+}
+const COLORS=[['голубое','70,190,255'],['фиолетовое','150,100,255'],['розовое','255,90,170'],['зелёное','40,210,140'],['золотое','255,180,50']];
+const MODES=['Стекло','Размытие','Эскиз','Глитч','Неон','Галактика','Ч/Б','Два тона','Пиксели','Негатив','Сепия','Тепловизор','Портал'];
+let mode=0,tint=0,lastSwitch=0;
+const canvas2d=()=>{const c=document.createElement('canvas');return [c,c.getContext('2d',{willReadFrequently:true})]};
+const [src,sx]=canvas2d(),[fx,fc]=canvas2d(),[tiny,tc]=canvas2d();
+function switches(h){
+ const p=h.p,S=dist(p[0],p[9]),r=dist(p[4],p[20])/S,little=h.little?r<.6:r<.38,index=h.pinch&&!little;
+ // срабатывает только в момент касания, не чаще раза в 0.6 с
+ if(h.little!==undefined&&h.seen-lastSwitch>600){
+  if(feat.glass&&little&&!h.little){if(mode===0)tint=(tint+1)%COLORS.length;mode=0;lastSwitch=h.seen;toast('Стекло: '+COLORS[tint][0])}
+  else if(feat.glass&&index&&!h.index){mode=(mode+1)%MODES.length;lastSwitch=h.seen;toast('Режим: '+MODES[mode])}
+ }
+ h.little=little;h.index=index;
+}
+function effect(x,y,w,h){
+ fx.width=w;fx.height=h;
+ if(mode<2||mode===8){ // размытие и пиксели: уменьшаем и растягиваем обратно
+  const n=mode===8?9:mode===1?10:7;tiny.width=Math.max(1,w/n|0);tiny.height=Math.max(1,h/n|0);
+  tc.drawImage(src,x,y,w,h,0,0,tiny.width,tiny.height);
+  fc.imageSmoothingEnabled=mode!==8;fc.drawImage(tiny,0,0,w,h);return;
+ }
+ const im=sx.getImageData(x,y,w,h),d=im.data,a=d.slice(),shift=Math.round(w*.025)+2,now=performance.now();
+ const lum=i=>a[i]*.3+a[i+1]*.59+a[i+2]*.11;
+ for(let py=0,i=0;py<h;py++){
+  const jump=mode===3&&Math.sin((py>>3)*91.7+Math.floor(now/120)*13.3)>.8?shift*2:0;
+  for(let px=0;px<w;px++,i+=4){
+   const g=lum(i);let r=g,v=g,b=g;
+   if(mode===2||mode===4){
+    const right=px<w-1?i+4:i,down=py<h-1?i+w*4:i,e=(Math.abs(g-lum(right))+Math.abs(g-lum(down)))*5;
+    if(mode===2)r=v=b=255-e;else{r=e*.2;v=e;b=e}
+   }else if(mode===3){
+    const at=o=>(py*w+clamp(px+o+jump,0,w-1))*4;
+    r=a[at(shift)];v=a[at(0)+1];b=a[at(-shift)+2];
+   }else if(mode===5){
+    const star=((px*73856093)^(py*19349663))%211===0;
+    r=star?255:g*.55+25*Math.sin(px/23+now/900);v=star?255:g*.2;b=star?255:g*.9+45;
+   }else if(mode===7){if(g>95){r=255;v=170;b=20}else{r=235;v=20;b=140}}
+   else if(mode===9){r=255-a[i];v=255-a[i+1];b=255-a[i+2]}
+   else if(mode===10){r=g*1.07+18;v=g*.87+8;b=g*.63}
+   else if(mode===11){r=(g-110)*3;v=g<128?(g-50)*3:(230-g)*3;v=g>190?(g-190)*4:v;b=g<100?120+g:(160-g)*3}
+   d[i]=r;d[i+1]=v;d[i+2]=b;
+  }
+ }
+ fc.putImageData(im,0,0);
+}
+function glass(){
+ core.clearRect(0,0,W,H);
+ const two=hands.filter(h=>h&&h.q);if(two.length<2||video.readyState<2)return;
+ const [L,R]=two.sort((a,b)=>a.q[9].x-b.q[9].x),c=[L.q[8],R.q[8],R.q[4],L.q[4]];
+ const k=Math.min(1,(mode===0?300:360)/Math.max(W,H)),sw=Math.round(W*k),sh=Math.round(H*k);
+ const xs=c.map(p=>p.x),ys=c.map(p=>p.y),x0=clamp(Math.min(...xs),0,W),x1=clamp(Math.max(...xs),0,W),y0=clamp(Math.min(...ys),0,H),y1=clamp(Math.max(...ys),0,H);
+ const bx=Math.floor(x0*k),by=Math.floor(y0*k),bw=Math.min(sw,Math.ceil(x1*k))-bx,bh=Math.min(sh,Math.ceil(y1*k))-by;
+ if(bw<2||bh<2)return;
+ if(src.width!==sw||src.height!==sh){src.width=sw;src.height=sh}
+ const vw=video.videoWidth,vh=video.videoHeight,s=Math.max(W/vw,H/vh);
+ sx.save();if(facing==='user'){sx.translate(sw,0);sx.scale(-1,1)}
+ sx.drawImage(video,(W-vw*s)/2*k,(H-vh*s)/2*k,vw*s*k,vh*s*k);sx.restore();
+ if(mode!==12)effect(bx,by,bw,bh);
+ const path=()=>{core.beginPath();c.forEach((p,i)=>i?core.lineTo(p.x,p.y):core.moveTo(p.x,p.y));core.closePath()};
+ core.save();core.globalAlpha=Math.min(L.a,R.a);core.shadowColor='transparent';
+ core.save();path();core.clip();if(mode!==12)core.drawImage(fx,bx/k,by/k,bw/k,bh/k);else portalInside(c);
+ if(mode===0){ // цветное плотное стекло с бликами
+  const rgb=COLORS[tint][1],g=core.createLinearGradient(x0,y0,x1,y1);
+  core.fillStyle=`rgba(${rgb},.42)`;core.fillRect(x0,y0,x1-x0,y1-y0);
+  [[0,.45],[.25,.08],[.42,.3],[.5,.04],[1,.2]].forEach(([at,al])=>g.addColorStop(at,`rgba(255,255,255,${al})`));
+  core.fillStyle=g;core.fillRect(x0,y0,x1-x0,y1-y0);
+  path();core.lineWidth=14;core.strokeStyle=`rgba(${rgb},.65)`;core.stroke();
+ }
+ core.restore();
+ if(mode===12){core.save();portalRing(c);core.restore()}else{path();core.lineWidth=2;core.strokeStyle='#fff';core.stroke()}
+ c.forEach(p=>{core.beginPath();core.arc(p.x,p.y,5,0,7);core.fillStyle='#8fe9ff';core.fill()});
+ core.font='700 13px -apple-system,sans-serif';core.fillStyle='#fff';core.shadowColor='#000';core.shadowBlur=6;
+ core.fillText(mode===0?'Стекло: '+COLORS[tint][0]:MODES[mode],c[0].x+8,c[0].y-10);
+ core.restore();
+}
+function update(dt){
+ if(drawing||pane)return;
+ for(const h of hands)if(h?.sc){const other=h.sc.c.holder;if(h.pinch&&other)h.sc.c.size=clamp(h.sc.s*dist(h.pt,other.pt)/h.sc.d,45,Math.min(W,H)*.75);else h.sc=null}
+ for(let i=0;i<cubes.length;i++)for(let j=i+1;j<cubes.length;j++){
+  const a=cubes[i],b=cubes[j],dx=b.x-a.x||1,dy=b.y-a.y,d=Math.hypot(dx,dy),min=(a.size+b.size)*.52,wa=a.holder?0:1,wb=b.holder?0:1,sum=wa+wb;
+  if(d>=min||!sum||Math.abs(a.z-b.z)>min)continue;
+  const nx=dx/d,ny=dy/d,push=(min-d)/sum,rel=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny,imp=rel<0?-rel*(rel<-150?1.5:1)/sum:0;
+  a.x-=nx*push*wa;a.y-=ny*push*wa;b.x+=nx*push*wb;b.y+=ny*push*wb;
+  a.vx-=nx*imp*wa;a.vy-=ny*imp*wa;b.vx+=nx*imp*wb;b.vy+=ny*imp*wb;
+ }
+ const ground=H/2-floorY;
+ for(const c of cubes){
+  if(c.pulled)continue;
+  const h=c.holder,half=c.size/2,low=gravity?ground+half:half-H/2,q=c.mesh.quaternion,far=-camera.position.z*4,fall=gravity&&!c.away;
+  if(h){
+   c.x+=(h.pt.x-W/2+h.off[0]-c.x)*.5;c.y+=(H/2-h.pt.y+h.off[1]-c.y)*.5;c.z*=.8;c.vx=c.vy=c.vz=0;
+   q.slerp(handQuat(h).multiply(h.rel),.35);
+  }else{
+   if(fall){c.vy-=2000*dt;c.z*=.93;c.vz=0}
+   else{const drag=Math.exp(-(c.away?.35:.15)*dt);c.vx*=drag;c.vy*=drag;c.vz*=drag;c.wx*=drag;c.wy*=drag}
+   c.x+=c.vx*dt;c.y+=c.vy*dt;c.z+=c.vz*dt;
+   if(fall){c.mesh.rotateOnWorldAxis(AXES[2],-c.vx*dt/c.size);c.mesh.rotateOnWorldAxis(AXES[0],-c.vy*dt/c.size*.5)}
+   else{c.mesh.rotateOnWorldAxis(AXES[0],c.wx*dt);c.mesh.rotateOnWorldAxis(AXES[1],c.wy*dt);c.mesh.rotateOnWorldAxis(AXES[2],c.wz*dt)}
+  }
+  if(c.z<far){c.z=far;c.vz=0}
+  if(c.z>0){c.z=0;c.vz=-Math.abs(c.vz)*.8}
+  const f=depth(c),side=W/2*f-half,roof=H/2*f-half,bottom=fall?low:half-H/2*f;
+  if(Math.abs(c.x)>side){c.x=Math.sign(c.x)*side;c.vx*=-.85}
+  if(c.y>roof){c.y=roof;c.vy=-Math.abs(c.vy)*.85}
+  if(c.y<bottom){
+   c.y=bottom;c.vy=Math.abs(c.vy)*(fall?.5:.85);
+   if(fall){if(c.vy<90)c.vy=0;
+    if(!h){
+     c.vx*=Math.exp(-5*dt);
+     if(Math.abs(c.vx)<150){
+      let up,best=0;for(const a of AXES){const v=a.clone().applyQuaternion(q);if(Math.abs(v.y)>best){best=Math.abs(v.y);up=v.y<0?v.negate():v}}
+      q.premultiply(new T.Quaternion().slerp(new T.Quaternion().setFromUnitVectors(up,AXES[1]),.15));
+     }
+    }
+   }
+  }
+  c.k+=(1-c.k)*.14;
+  c.mesh.position.set(c.x,c.y,c.z);c.mesh.scale.setScalar(c.size*c.k*(h?1.07:1));c.mesh.material.emissiveIntensity=h?.55:.08;
+  const size=c.size/(1+(gravity?Math.max(c.y-low,0)/300:0));
+  c.shadow.visible=fall;c.shadow.position.set(c.x,ground-8,c.z-half);c.shadow.scale.set(size*1.8,size*.45,1);
+ }
+}
+function loop(t){
+ raf=requestAnimationFrame(loop);
+ if(video.readyState>1&&video.videoWidth&&video.currentTime!==lastV&&t-lastD>=gap){
+  try{detect(performance.now())}catch(err){console.warn('Hand tracking frame skipped:',err)}
+ }
+ outline(performance.now());drawWebs(performance.now());shardsStep(Math.min((t-prevT)/1000,.033));if(pane)glass();update(Math.min((t-prevT)/1000,.033));prevT=t;renderer.render(scene,camera);
+ const names=hands.filter(h=>h&&performance.now()-h.seen<400).map(h=>h.name);
+ $('hand').textContent=names.length?'● '+names.join(' + '):'Руки нет';
+ if(!names.length)$('hint').textContent='Поднесите руку к камере';
+ frames++;const span=t-mark;
+ if(span>1000){
+  if(span<2000){const fps=Math.round(frames*1000/span),slow=fps<45;$('fps').textContent=fps+' FPS';
+   if(slow||fps>55){
+    gap=slow?33:0;
+    const px=slow?1:Math.min(devicePixelRatio,1.5);
+    if(renderer.getPixelRatio()!==px)renderer.setPixelRatio(px);
+   }}
+  frames=0;mark=t;
+ }
+}
+function resize(){
+ W=video.clientWidth;H=video.clientHeight;floorY=$('hint').getBoundingClientRect().top;
+ for(const [c,x,k] of [[out.canvas,out,1.5],[off,o,1.5],[glow.canvas,glow,2],[$('web').getContext('2d').canvas,$('web').getContext('2d'),1.5],[core.canvas,core,2]]){c.width=W*k;c.height=H*k;x.setTransform(k,0,0,k,0,0)}
+ for(const [c,color,w] of [[glow,'#b36bff',10],[core,'#fff',3.5]]){c.strokeStyle=color;c.lineWidth=w;c.lineCap=c.lineJoin='round';c.shadowColor='#c58bff';c.shadowBlur=c===glow?22:4}
+ hands.forEach(h=>h&&(h.last=null));
+ if(renderer){renderer.setSize(W,H,false);camera.aspect=W/H;camera.position.z=H/2/Math.tan(17.5*Math.PI/180);camera.updateProjectionMatrix()}
+}
+addEventListener('resize',resize);resize();
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+document.addEventListener('gesturestart',e=>e.preventDefault());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&stream&&stream.getVideoTracks()[0].readyState==='ended')stop();else if(!document.hidden&&stream)video.play()});
+addEventListener('pagehide',()=>{if(stream)stop()});
+</script>
+</body></html>
